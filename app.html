@@ -1680,7 +1680,7 @@ async function liveTeacherSave(){
 function screenTeacherLive(){
   if(!STATE.teacherAuthed) return screenTeacherLogin();
   const L = STATE.live = STATE.live || { sets:null, setId:'', picked:null, session:null, responses:{}, loaded:false, seq:0, msg:'' };
-  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:2px;">👥 Live group</h2><p class="muted" style="margin:0;">Send one question at a time to a small group and watch their answers arrive.</p></div><div id="body"></div></div>`);
+  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:2px;">👥 Live group</h2><p class="muted" style="margin:0;">Send one question at a time to a small group or the whole class and watch their answers arrive.</p></div><div id="body"></div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.screen='teacher'; render(); };
   const repLink = el(`<button class="btn secondary" style="width:auto;margin:10px 0 0;padding:8px 14px;">📈 Past live reports</button>`);
   repLink.onclick = ()=>{ STATE.screen='teacherLiveReports'; render(); };
@@ -1774,7 +1774,8 @@ function liveSetupView(paint){
     <label style="font-weight:700;display:block;margin:14px 0 6px;">Who is in the group?</label>
     <div id="who" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
     <p class="error-text" id="msg">${escHtml(L.msg)}</p>
-    <button class="btn coral" id="start">Start group session</button></div>`);
+    <button class="btn coral" id="start">Start group session</button>
+    <button class="btn" id="startAll" style="background:#4a9d4a;color:#fff;margin-top:8px;"${students.length?'':' disabled'}>🚀 Push to whole class (${students.length})</button></div>`);
   const who = c.querySelector('#who');
   students.forEach(s=>{
     const on = L.picked.has(s.alias);
@@ -1784,18 +1785,20 @@ function liveSetupView(paint){
   });
   if(!students.length) who.innerHTML = '<span class="muted">No students found for this class.</span>';
   c.querySelector('#set').onchange = e=>{ L.setId = e.target.value; };
-  c.querySelector('#start').onclick = async ()=>{
-    if(!L.picked.size){ L.msg = 'Pick at least one student.'; paint(); return; }
+  const start = async group=>{
+    if(!group.length){ L.msg = 'Pick at least one student.'; paint(); return; }
     if(!L.setId){ L.msg = 'No question set found.'; paint(); return; }
     L.msg = '';
     try {
       const set = await fetch('activities/live/' + L.setId + '.json').then(r=>r.json());
-      L.session = { id:'L' + Date.now().toString(36), classCode:liveClass(), title:set.title, group:Array.from(L.picked), questions:set.questions, current:0, revealed:{}, startedAt:new Date().toISOString() };
+      L.session = { id:'L' + Date.now().toString(36), classCode:liveClass(), title:set.title, group, questions:set.questions, current:0, revealed:{}, startedAt:new Date().toISOString() };
       L.responses = {};
       await liveTeacherSave();
     } catch(e){ L.session = null; L.msg = 'Could not start the session. Is the worker deployed with the live endpoints?'; }
     paint();
   };
+  c.querySelector('#start').onclick = ()=>start(Array.from(L.picked));
+  c.querySelector('#startAll').onclick = e=>{ e.target.disabled = true; start(students.map(s=>s.alias)); };
   return c;
 }
 
