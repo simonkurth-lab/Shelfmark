@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Daily Math Practice</title>
+<style>
+:root{--ink:#201e1d;--paper:#fffaf0;--line:#d8c7ad;--cream:#fdf3e3;--blue:#2f6fed;--blue-d:#1d4fb5;--green:#2f8a3a;--red:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Trebuchet MS","Avenir Next",system-ui,sans-serif;color:var(--ink);background:var(--paper);font-size:20px;line-height:1.45}
+#app{max-width:760px;margin:0 auto;padding:14px 16px 40px}
+h1{font-size:1.5em;margin:0 0 6px;line-height:1.2}
+.card{background:#fff;border:2px solid var(--line);border-radius:18px;padding:14px 16px;margin:12px 0}
+.dots{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}
+.dots i{width:20px;height:20px;border-radius:50%;background:#fff;border:2px solid var(--line)}
+.dots i.ok{background:var(--green);border-color:var(--green)}
+.dots i.no{background:var(--red);border-color:var(--red)}
+.dots i.now{border-color:var(--blue);background:#cfe0ff}
+.q{font-size:1.2em;font-weight:800;margin:0 0 10px}
+button{font:inherit;font-weight:800;cursor:pointer;border:0;border-radius:14px;padding:10px 18px;min-height:48px;color:#fff;background:var(--blue);box-shadow:0 4px 0 var(--blue-d)}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--blue-d)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.go{background:var(--green);box-shadow:0 4px 0 #1e5e27}
+button.opt{display:block;width:100%;text-align:left;background:#fff;color:var(--ink);border:3px solid var(--line);box-shadow:none;margin:8px 0}
+button.opt.bad{border-color:var(--red);background:#fbe3e0}
+button.opt.good{border-color:var(--green);background:#e7f6e7}
+input{font:inherit;font-size:1.3em;width:170px;min-height:52px;text-align:center;border:3px solid var(--line);border-radius:12px;padding:6px 10px}
+input.name{width:100%;max-width:360px;text-align:left}
+input:focus-visible,button:focus-visible{outline:4px solid #c67139;outline-offset:2px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.fb{margin:12px 0;font-weight:700;padding:10px 12px;border-radius:12px}
+.fb.ok{background:#e7f6e7;color:#1e5e27}
+.fb.no{background:#fbe3e0;color:#8f2418}
+.fb:empty{display:none}
+.help{display:block;font-weight:600;color:var(--ink);margin-top:6px}
+.score{text-align:center;border:4px solid var(--ink);border-radius:22px;padding:18px;background:#fff}
+.score .big{font-size:4em;font-weight:900;line-height:1}
+.score .pct{font-size:1.6em;font-weight:800}
+.score .who{font-size:1.1em;font-weight:700;margin-top:8px}
+.rev{margin:0;padding:0;list-style:none}
+.rev li{padding:6px 0;border-bottom:1px solid var(--line);font-size:.85em}
+</style>
+</head>
+<body>
+<div id="app"><p>Loading…</p></div>
+<script>
+// Self-paced practice. Open as practice.html?set=<file name in activities/live/ without .json>
+// Each question: instant feedback; a wrong answer shows a hint, then the full help and a retry.
+// Grade = questions answered correctly on the FIRST try.
+(function(){
+'use strict';
+var app = document.getElementById('app');
+var setId = (new URLSearchParams(location.search).get('set') || 'decimals-mixed-10').replace(/[^a-z0-9-]/gi,'');
+fetch('activities/live/' + setId + '.json').then(function(r){ if(!r.ok) throw 0; return r.json(); })
+  .then(intro)
+  .catch(function(){ app.innerHTML = '<p>Could not load this activity. Ask your teacher for the link.</p>'; });
+
+function h(tag, attrs, kids){
+  var e = document.createElement(tag);
+  Object.keys(attrs||{}).forEach(function(k){
+    if(k==='class') e.className = attrs[k];
+    else if(k==='text') e.textContent = attrs[k];
+    else if(k.slice(0,2)==='on') e[k] = attrs[k];
+    else e.setAttribute(k, attrs[k]);
+  });
+  (kids||[]).forEach(function(c){ if(c) e.appendChild(c); });
+  return e;
+}
+function num(s){
+  var t = String(s).replace(/[$,\s]/g,'').replace(/[a-z]+\.?$/i,'');
+  return t !== '' && !isNaN(Number(t)) ? Number(t) : NaN;
+}
+function accepted(q){ return [].concat(q.a); }
+function isRight(q, val){
+  if(q.type === 'choice') return val === q.a;
+  var n = num(val);
+  return accepted(q).some(function(a){ return !isNaN(n) && Math.abs(num(a) - n) < 1e-9; });
+}
+function prettyAnswer(q){ return q.type === 'choice' ? q.a : accepted(q)[0]; }
+
+function intro(cfg){
+  document.title = cfg.title;
+  var saved = ''; try { saved = localStorage.getItem('practice.name') || ''; } catch(e){}
+  app.innerHTML = '';
+  var name = h('input',{class:'name',type:'text',autocomplete:'off',placeholder:'First and last name','aria-label':'Your name',value:saved});
+  var go = h('button',{class:'go',type:'button',text:'Start →'});
+  go.onclick = function(){
+    if(!name.value.trim()){ name.focus(); return; }
+    try { localStorage.setItem('practice.name', name.value.trim()); } catch(e){}
+    run(cfg, name.value.trim());
+  };
+  name.onkeydown = function(e){ if(e.key==='Enter') go.onclick(); };
+  app.appendChild(h('h1',{text:cfg.title}));
+  app.appendChild(h('div',{class:'card'},[
+    h('p',{text:'You will get ' + cfg.questions.length + ' questions. You will find out right away if you are correct. If you miss one, you will get help and try again. Your grade counts the questions you got right on the first try.'}),
+    h('p',{text:'Type your name:'}), name, h('p'), go]));
+  setTimeout(function(){ name.focus(); },0);
+}
+
+function run(cfg, student){
+  var Q = cfg.questions, idx = 0, results = [];
+  var dots = h('div',{class:'dots','aria-hidden':'true'});
+  var panel = h('div',{class:'card'});
+  app.innerHTML = '';
+  app.appendChild(h('h1',{text:cfg.title}));
+  app.appendChild(dots); app.appendChild(panel);
+  show();
+
+  function drawDots(){
+    dots.innerHTML = '';
+    Q.forEach(function(_,i){ dots.appendChild(h('i',{class: i<results.length ? (results[i].first?'ok':'no') : i===idx?'now':''})); });
+  }
+  function show(){
+    drawDots(); panel.innerHTML = '';
+    if(idx >= Q.length) return finish();
+    var q = Q[idx], misses = 0, done = false;
+    panel.appendChild(h('p',{class:'q',text:'Question ' + (idx+1) + ' of ' + Q.length + ': ' + q.q}));
+    var fb = h('div',{class:'fb','aria-live':'polite'});
+    var next = h('button',{class:'go',type:'button',text: idx===Q.length-1 ? 'See my grade ✔' : 'Next →',style:'display:none'});
+    next.onclick = function(){ idx++; show(); };
+
+    function right(){
+      done = true;
+      results.push({first: misses===0, misses: misses});
+      fb.className = 'fb ok'; fb.textContent = '✅ ' + (misses===0 ? 'Correct! ' : 'You got it! ') + (q.why||'');
+      next.style.display = ''; next.focus();
+      lock();
+    }
+    function wrong(){
+      misses++;
+      fb.className = 'fb no';
+      fb.innerHTML = '';
+      if(misses === 1){
+        fb.appendChild(document.createTextNode('❌ Not quite. Try again!'));
+        if(q.hint) fb.appendChild(h('span',{class:'help',text:'💡 Hint: ' + q.hint}));
+      } else if(misses === 2){
+        fb.appendChild(document.createTextNode('❌ Still not right. Slow down and try one more time!'));
+        if(q.hint) fb.appendChild(h('span',{class:'help',text:'💡 ' + q.hint}));
+        fb.appendChild(h('span',{class:'help',text:'📝 Tip: write the numbers in a column with the decimal points lined up. Fill empty places with zeros.'}));
+      } else {
+        done = true;
+        results.push({first:false, misses:misses});
+        fb.appendChild(document.createTextNode('👀 The answer is ' + prettyAnswer(q) + '.'));
+        fb.appendChild(h('span',{class:'help',text:'📘 ' + (q.why||'')}));
+        next.style.display = ''; next.focus();
+        lock();
+      }
+    }
+    var lock = function(){};
+    if(q.type === 'choice'){
+      var btns = q.options.map(function(o){
+        var b = h('button',{class:'opt',type:'button',text:o});
+        b.onclick = function(){
+          if(done) return;
+          if(isRight(q,o)){ b.classList.add('good'); right(); }
+          else { b.classList.add('bad'); b.disabled = true; wrong(); }
+        };
+        panel.appendChild(b); return b;
+      });
+      lock = function(){ btns.forEach(function(b){ b.disabled = true; if(isRight(q,b.textContent)) b.classList.add('good'); }); };
+    } else {
+      var inp = h('input',{type:'text',inputmode:'decimal',autocomplete:'off','aria-label':'Your answer'});
+      var chk = h('button',{type:'button',text:'Check'});
+      var check = function(){
+        if(done || inp.value.trim()==='') return;
+        if(isRight(q, inp.value)) right(); else { wrong(); if(!done){ inp.select(); } }
+      };
+      chk.onclick = check;
+      inp.onkeydown = function(e){ if(e.key==='Enter') check(); };
+      lock = function(){ inp.disabled = true; chk.disabled = true; };
+      panel.appendChild(h('div',{class:'row'},[inp, chk]));
+      setTimeout(function(){ inp.focus(); },0);
+    }
+    panel.appendChild(fb); panel.appendChild(next);
+  }
+
+  function finish(){
+    var total = Q.length, got = results.filter(function(r){return r.first;}).length;
+    var pct = Math.round(100*got/total);
+    var d = new Date(), date = d.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+    panel.appendChild(h('div',{class:'score'},[
+      h('div',{class:'big',text: got + ' / ' + total}),
+      h('div',{class:'pct',text: pct + '%'}),
+      h('div',{class:'who',text: student}),
+      h('div',{text: date})
+    ]));
+    panel.appendChild(h('p',{text: pct>=80 ? '🌟 Great work!' : pct>=60 ? '👍 Good effort. Review the ones you missed.' : '💪 Keep practicing. Show your teacher so we can help.'}));
+    var ul = h('ul',{class:'rev'});
+    Q.forEach(function(q,i){
+      var r = results[i];
+      ul.appendChild(h('li',{text:(r.first?'✅ ':'❌ ') + (i+1) + '. ' + q.q + (r.first ? '' : '  → ' + prettyAnswer(q))}));
+    });
+    panel.appendChild(ul);
+    panel.appendChild(h('p',{style:'font-weight:800',text:'📣 Show this screen to your teacher.'}));
+    var again = h('button',{type:'button',text:'↺ Try again'});
+    again.onclick = function(){ idx = 0; results = []; show(); };
+    panel.appendChild(again);
+    drawDots();
+  }
+}
+})();
+</script>
+</body>
+</html>
