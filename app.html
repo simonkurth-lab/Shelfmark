@@ -626,7 +626,8 @@ async function loadRoster(){
   return api('/api/roster?class=' + encodeURIComponent(STATE.classCode));
 }
 async function saveStudent(alias, data){
-  await postJSON('/api/student/' + encodeURIComponent(alias) + '?class=' + encodeURIComponent(STATE.classCode), data);
+  // The server requires the student's PIN on every save (kept in memory only, never saved to the record).
+  await postJSON('/api/student/' + encodeURIComponent(alias) + '?class=' + encodeURIComponent(STATE.classCode), { ...data, pin: STATE.pin });
 }
 
 // ---------- Screens ----------
@@ -885,7 +886,7 @@ function topbar(){
   const brand = el(`<a href="index.html" class="brand" style="text-decoration:none;color:inherit;cursor:pointer;"><div class="mark">P</div><div class="brand-name">Piki</div></a>`);
   bar.appendChild(brand);
   if(STATE.alias){
-    const who = el(`<div class="who">${STATE.alias} <button id="switchBtn">switch</button></div>`);
+    const who = el(`<div class="who">${escHtml(STATE.alias)} <button id="switchBtn">switch</button></div>`);
     who.querySelector('#switchBtn').onclick = ()=>{ logout(); };
     bar.appendChild(who);
   }
@@ -893,7 +894,7 @@ function topbar(){
 }
 
 function logout(){
-  STATE.screen='login'; STATE.alias=null; STATE.student=null; STATE.rosterLoaded=false;
+  STATE.screen='login'; STATE.alias=null; STATE.student=null; STATE.pin=null; STATE.rosterLoaded=false;
   STATE.loginMode='pick'; STATE.pendingAlias=null; STATE.loginError='';
   STATE.quizGateError='';
   render();
@@ -923,7 +924,7 @@ function screenLogin(){
     loadRoster().then(list=>{ STATE.roster = list || []; STATE.rosterLoaded = true; render(); });
   } else if(STATE.roster.length){
     STATE.roster.forEach(s=>{
-      const b = el(`<button class="btn name-pick"><span>${s.alias}</span><span class="np-pts">${s.points||0} pts</span></button>`);
+      const b = el(`<button class="btn name-pick"><span>${escHtml(s.alias)}</span><span class="np-pts">${s.points||0} pts</span></button>`);
       b.onclick = ()=>{ STATE.loginMode='pin'; STATE.pendingAlias=s.alias; STATE.loginError=''; render(); };
       namesDiv.appendChild(b);
     });
@@ -936,7 +937,7 @@ function screenLogin(){
 }
 
 function screenLoginPin(){
-  const c = el(`<div class="card"><button class="backlink" id="back">&larr; Back</button><h2 style="margin-bottom:6px;">Hi, ${STATE.pendingAlias}</h2><p class="muted" style="margin:0 0 14px;">Enter your 4-digit PIN.</p><input type="password" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="pin-input" id="pinInput" placeholder="••••" /><button class="btn" id="goBtn">Log in</button><div id="err"></div></div>`);
+  const c = el(`<div class="card"><button class="backlink" id="back">&larr; Back</button><h2 style="margin-bottom:6px;">Hi, ${escHtml(STATE.pendingAlias)}</h2><p class="muted" style="margin:0 0 14px;">Enter your 4-digit PIN.</p><input type="password" inputmode="numeric" maxlength="4" pattern="[0-9]*" class="pin-input" id="pinInput" placeholder="••••" /><button class="btn" id="goBtn">Log in</button><div id="err"></div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.loginMode='pick'; render(); };
   const pinInput = c.querySelector('#pinInput');
   const tryLogin = ()=> doLogin(STATE.pendingAlias, pinInput.value);
@@ -976,9 +977,11 @@ async function doSignup(alias, pin){
   const resp = await postJSON('/api/signup', { alias, pin, grade: STATE.signupGrade, classCode: STATE.classCode });
   STATE.loading=false;
   if(resp.error==='alias_taken'){ STATE.loginError='That alias is taken — try another.'; render(); return; }
+  if(resp.error==='invalid_alias'){ STATE.loginError='Use only letters, numbers, spaces, - _ or . in your alias.'; render(); return; }
   if(resp.error){ STATE.loginError='Something went wrong. Try again.'; render(); return; }
   STATE.alias = resp.alias;
   STATE.student = resp;
+  STATE.pin = pin;
   STATE.rosterLoaded = false;
   STATE.screen = needsRealName(resp) ? 'nameCapture' : 'home';
   render();
@@ -989,10 +992,12 @@ async function doLogin(alias, pin){
   STATE.loading=true; STATE.loadingMsg='Loading your bookshelf...'; render();
   const resp = await postJSON('/api/login', { alias, pin, classCode: STATE.classCode });
   STATE.loading=false;
+  if(resp.error==='locked'){ STATE.loginError='Too many wrong PINs. Wait 15 minutes or ask your teacher.'; render(); return; }
   if(resp.error==='wrong_pin'){ STATE.loginError='Wrong PIN — try again.'; render(); return; }
   if(resp.error){ STATE.loginError='Could not find that alias.'; render(); return; }
   STATE.alias = resp.alias;
   STATE.student = resp;
+  STATE.pin = pin;
   STATE.screen = needsRealName(resp) ? 'nameCapture' : 'home';
   render();
 }
@@ -1051,7 +1056,7 @@ function screenHome(){
   if(STATE.loading) return el(`<div class="loading">${STATE.loadingMsg}</div>`);
   const s = STATE.student;
   const rank = getRankInfo(s.points, s.wordsRead);
-  const c = el(`<div><a href="index.html" class="backlink" style="text-decoration:none;display:inline-block;">&larr; Back to home</a><div class="card"><h2>Hi ${s.alias} 👋</h2><div class="pill gold" style="margin-top:6px;">${rank.current.emoji} ${rank.current.name}</div><div class="stat-row"><div class="stat"><div class="num">${s.points||0}</div><div class="lbl">Points</div></div><div class="stat"><div class="num">${s.history.length}</div><div class="lbl">Books Finished</div></div><div class="stat"><div class="num">${currentStreak(s.history)}</div><div class="lbl">Streak</div></div></div><button class="btn" id="searchBtn">Find a book</button><button class="btn secondary" id="levelBtn">🔍 Look up a book's level</button><button class="btn secondary" id="dashBtn">My progress</button></div></div>`);
+  const c = el(`<div><a href="index.html" class="backlink" style="text-decoration:none;display:inline-block;">&larr; Back to home</a><div class="card"><h2>Hi ${escHtml(s.alias)} 👋</h2><div class="pill gold" style="margin-top:6px;">${rank.current.emoji} ${rank.current.name}</div><div class="stat-row"><div class="stat"><div class="num">${s.points||0}</div><div class="lbl">Points</div></div><div class="stat"><div class="num">${s.history.length}</div><div class="lbl">Books Finished</div></div><div class="stat"><div class="num">${currentStreak(s.history)}</div><div class="lbl">Streak</div></div></div><button class="btn" id="searchBtn">Find a book</button><button class="btn secondary" id="levelBtn">🔍 Look up a book's level</button><button class="btn secondary" id="dashBtn">My progress</button></div></div>`);
   c.querySelector('#searchBtn').onclick = ()=>{ STATE.bookMode='quiz'; STATE.screen='search'; render(); };
   c.querySelector('#levelBtn').onclick = ()=>{ STATE.bookMode='lookup'; STATE.searchResults=[]; STATE.searchQuery=''; STATE.screen='search'; render(); };
   c.querySelector('#dashBtn').onclick = ()=>{ STATE.screen='dashboard'; render(); };
@@ -2039,7 +2044,7 @@ function screenSearch(){
   else {
     STATE.searchResults.forEach(b=>{
       const coverSrc = b.coverUrl || (b.cover_i ? `https://covers.openlibrary.org/b/id/${b.cover_i}-S.jpg` : null);
-      const row = el(`<div class="book-row">${coverSrc ? `<img class="cover" src="${coverSrc}">` : `<div class="cover"></div>`}<div><div class="book-title">${b.title}</div><div class="book-author">${(b.author_name||['Unknown']).join(', ')}</div></div></div>`);
+      const row = el(`<div class="book-row">${coverSrc ? `<img class="cover" src="${coverSrc}">` : `<div class="cover"></div>`}<div><div class="book-title">${escHtml(b.title)}</div><div class="book-author">${escHtml((b.author_name||['Unknown']).join(', '))}</div></div></div>`);
       row.onclick = ()=> openBook(b);
       resultsDiv.appendChild(row);
     });
@@ -2275,7 +2280,7 @@ function screenBook(){
     : `<button class="btn coral" id="quizBtn">I finished it — take the quiz</button>`;
   const levelPills = `${b.lexileLabel ? `<span class="pill">${b.lexileLabel} Lexile</span>` : ''}${b.arLevel!=null ? `<span class="pill">AR ${b.arLevel}</span>` : ''}`;
   const rangeNote = rangeFitNote(b, STATE.student);
-  const c = el(`<div><button class="backlink" id="back">&larr; Back to search</button><div class="card"><h2>${b.title}</h2><p class="muted" style="margin:2px 0 10px;">${b.author}</p>${tag ? `<span class="pill">${tag}</span>` : ''}<span class="pill gold">${b.genre||'Fiction'}</span>${levelPills}<div class="stat-row"><div class="stat"><div class="num">${b.wordEstimate ? b.wordEstimate.toLocaleString() : '—'}</div><div class="lbl">Est. Words</div></div><div class="stat"><div class="num">${b.pages || '—'}</div><div class="lbl">Pages</div></div></div>${!b.lexileLabel && b.arLevel==null ? `<p class="muted" style="margin:6px 0 0;font-size:12px;">Lexile/AR level not available for this book.</p>` : `<p class="muted" style="margin:6px 0 0;font-size:12px;">Lexile/AR levels are estimates, not official measures.</p>`}${rangeNote}${b.confident===false || !b.summary ? `<div class="already-done"><div class="already-done-title">📚 We don't know this book well enough</div><p class="muted" style="margin:4px 0 8px;">We couldn't find a description, and we don't want to write a quiz about the wrong story. In 2-3 sentences, what is the book about? Who is the main character, and where does it happen?</p><textarea id="blurb" rows="4" maxlength="600" placeholder="Example: A squirrel named ... who ..." style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);"></textarea><button class="btn coral" id="blurbBtn" style="margin-top:10px;">Use this to make my quiz</button></div>` : `<p style="line-height:1.5;margin-top:10px;">${b.summary}</p>${actionHtml}`}</div></div>`);
+  const c = el(`<div><button class="backlink" id="back">&larr; Back to search</button><div class="card"><h2>${escHtml(b.title)}</h2><p class="muted" style="margin:2px 0 10px;">${escHtml(b.author)}</p>${tag ? `<span class="pill">${tag}</span>` : ''}<span class="pill gold">${b.genre||'Fiction'}</span>${levelPills}<div class="stat-row"><div class="stat"><div class="num">${b.wordEstimate ? b.wordEstimate.toLocaleString() : '—'}</div><div class="lbl">Est. Words</div></div><div class="stat"><div class="num">${b.pages || '—'}</div><div class="lbl">Pages</div></div></div>${!b.lexileLabel && b.arLevel==null ? `<p class="muted" style="margin:6px 0 0;font-size:12px;">Lexile/AR level not available for this book.</p>` : `<p class="muted" style="margin:6px 0 0;font-size:12px;">Lexile/AR levels are estimates, not official measures.</p>`}${rangeNote}${b.confident===false || !b.summary ? `<div class="already-done"><div class="already-done-title">📚 We don't know this book well enough</div><p class="muted" style="margin:4px 0 8px;">We couldn't find a description, and we don't want to write a quiz about the wrong story. In 2-3 sentences, what is the book about? Who is the main character, and where does it happen?</p><textarea id="blurb" rows="4" maxlength="600" placeholder="Example: A squirrel named ... who ..." style="width:100%;box-sizing:border-box;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);"></textarea><button class="btn coral" id="blurbBtn" style="margin-top:10px;">Use this to make my quiz</button></div>` : `<p style="line-height:1.5;margin-top:10px;">${b.summary}</p>${actionHtml}`}</div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.screen='search'; render(); };
   if(STATE.quizShortMsg){
     c.querySelector('.card').insertAdjacentHTML('afterbegin', `<p class="error-text" style="margin:0 0 12px;">${STATE.quizShortMsg}</p>`);
@@ -2349,7 +2354,7 @@ async function verifyQuizGate(passcode){
 function screenQuizSetup(){
   const b = STATE.currentBook;
   const setup = STATE.quizSetup;
-  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:4px;">${b.title}</h2><p class="muted" style="margin:0 0 18px;">Set up your quiz before you start.</p>
+  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:4px;">${escHtml(b.title)}</h2><p class="muted" style="margin:0 0 18px;">Set up your quiz before you start.</p>
     <p class="setup-label">How many questions?</p>
     <p class="muted setup-sub">Longer quizzes are worth bonus points.</p>
     <div class="choice-row" id="lengthRow"></div>
@@ -2545,7 +2550,7 @@ function speakQuizItem(btn, qDiv, q, qi){
 
 function screenQuiz(){
   if(STATE.loading) return el(`<div class="loading">${STATE.loadingMsg}${quizLoadingSlide(STATE.quizLoadingIdx||0)}</div>`);
-  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:14px;">Quick check: ${STATE.currentBook.title}</h2><div class="speed-row" id="speedRow"><span class="speed-label">🔊 Narrator speed:</span><div class="speed-btns" id="speedBtns"></div></div><div id="qs"></div><button class="btn" id="submitBtn">Submit answers</button></div></div>`);
+  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:14px;">Quick check: ${escHtml(STATE.currentBook.title)}</h2><div class="speed-row" id="speedRow"><span class="speed-label">🔊 Narrator speed:</span><div class="speed-btns" id="speedBtns"></div></div><div id="qs"></div><button class="btn" id="submitBtn">Submit answers</button></div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.screen='book'; render(); };
   if('speechSynthesis' in window){
     const speedBtns = c.querySelector('#speedBtns');
@@ -2560,8 +2565,8 @@ function screenQuiz(){
   const qs = c.querySelector('#qs');
   STATE.quiz.questions.forEach((q,qi)=>{
     const qText = q.q_es
-      ? `<div class="bilingual-pair"><span>${qi+1}. ${q.q}</span><span class="es">${q.q_es}</span></div>`
-      : `${qi+1}. ${q.q}`;
+      ? `<div class="bilingual-pair"><span>${qi+1}. ${escHtml(q.q)}</span><span class="es">${escHtml(q.q_es)}</span></div>`
+      : `${qi+1}. ${escHtml(q.q)}`;
     const qDiv = el(`<div class="quiz-q"><div class="qtext-row"><div class="qtext">${qText}</div><button type="button" class="speak-btn" aria-label="Read question aloud" title="Read aloud">🔊</button></div></div>`);
     const speakBtn = qDiv.querySelector('.speak-btn');
     if('speechSynthesis' in window){
@@ -2572,8 +2577,8 @@ function screenQuiz(){
     q.options.forEach((opt,oi)=>{
       const optEs = q.options_es && q.options_es[oi];
       const optHtml = optEs
-        ? `<div class="bilingual-pair"><span>${opt}</span><span class="es">${optEs}</span></div>`
-        : opt;
+        ? `<div class="bilingual-pair"><span>${escHtml(opt)}</span><span class="es">${escHtml(optEs)}</span></div>`
+        : escHtml(opt);
       const optEl = el(`<button type="button" class="opt">${optHtml}</button>`);
       if(STATE.quizAnswers[qi]===oi) optEl.classList.add('selected');
       optEl.onclick = ()=>{ STATE.quizAnswers[qi]=oi; render(); };
@@ -3072,14 +3077,14 @@ function shelfColor(title){
 }
 
 function shelfSpine(title){
-  return el(`<div class="spine" style="background:${shelfColor(title)}">${title}</div>`);
+  return el(`<div class="spine" style="background:${shelfColor(title)}">${escHtml(title)}</div>`);
 }
 
 function screenDashboard(){
   const s = STATE.student;
   const words = s.wordsRead||0;
   const rank = getRankInfo(s.points, words);
-  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2>${s.alias}'s bookshelf</h2><p class="muted" style="margin:4px 0 0;"><span class="points-pill">${s.points||0} pts</span></p><div class="stat-row"><div class="stat"><div class="num">${s.history.length}</div><div class="lbl">Books Finished</div></div><div class="stat"><div class="num">${words.toLocaleString()}</div><div class="lbl">Words Read</div></div><div class="stat"><div class="num">${currentStreak(s.history)}</div><div class="lbl">Current Streak</div></div></div></div>
+  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2>${escHtml(s.alias)}'s bookshelf</h2><p class="muted" style="margin:4px 0 0;"><span class="points-pill">${s.points||0} pts</span></p><div class="stat-row"><div class="stat"><div class="num">${s.history.length}</div><div class="lbl">Books Finished</div></div><div class="stat"><div class="num">${words.toLocaleString()}</div><div class="lbl">Words Read</div></div><div class="stat"><div class="num">${currentStreak(s.history)}</div><div class="lbl">Current Streak</div></div></div></div>
   <div class="card">
     <h3 style="margin-bottom:2px;">${rank.current.emoji} ${rank.current.name}</h3>
     ${rank.next ? `<p class="muted" style="margin:0 0 14px;">Next rank: ${rank.next.emoji} ${rank.next.name} — get there with points <em>or</em> words, whichever comes first!</p>
@@ -3122,7 +3127,7 @@ function screenDashboard(){
   if(s.history.length===0){ hist.innerHTML = `<div class="empty">No books finished yet — go find one!</div>`; }
   else {
     s.history.forEach(h=>{
-      hist.appendChild(el(`<div class="history-row"><span>${h.title}</span><span class="score-badge ${h.points>0?'good':'low'}">${h.score}%${h.points!=null ? ' · +'+h.points+'pts' : ''}</span></div>`));
+      hist.appendChild(el(`<div class="history-row"><span>${escHtml(h.title)}</span><span class="score-badge ${h.points>0?'good':'low'}">${h.score}%${h.points!=null ? ' · +'+h.points+'pts' : ''}</span></div>`));
     });
   }
   return c;
@@ -3230,7 +3235,7 @@ function screenTeacher(){
       // context gets silently dropped by the browser, leaving just text.
       const rowsHtml = g.students.map(s=>{
         const stats = studentStats(s);
-        return `<tr><td>${s.alias}</td><td>${s.realName || '—'}</td><td>${s.pin}</td><td>${stats.books}</td><td>${stats.avgScore!=null ? stats.avgScore+'%' : '—'}</td><td>${s.points||0}</td><td>${stats.rank.current.emoji} ${stats.rank.current.name}</td><td><button type="button" class="manage-btn">Manage ›</button></td></tr>`;
+        return `<tr><td>${escHtml(s.alias)}</td><td>${escHtml(s.realName || '—')}</td><td>${escHtml(s.pin)}</td><td>${stats.books}</td><td>${stats.avgScore!=null ? stats.avgScore+'%' : '—'}</td><td>${s.points||0}</td><td>${stats.rank.current.emoji} ${stats.rank.current.name}</td><td><button type="button" class="manage-btn">Manage ›</button></td></tr>`;
       }).join('');
       const groupCard = el(`<div class="card class-group"><div class="class-group-head"><h3>${g.label}</h3><span class="muted">${g.students.length} student${g.students.length===1?'':'s'}${classAvg!=null ? ' · class avg '+classAvg+'%' : ''}</span></div><div style="overflow-x:auto;"><table class="roster-table"><thead><tr><th>Alias</th><th>Name</th><th>PIN</th><th>Books</th><th>Avg score</th><th>Points</th><th>Rank</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`);
       groupCard.querySelectorAll('.manage-btn').forEach((btn,i)=>{
@@ -3496,7 +3501,7 @@ function screenTeacherSummary(){
   const bookCounts = {};
   attempts.forEach(a=>{ bookCounts[a.title] = (bookCounts[a.title]||0)+1; });
   const topBooks = Object.entries(bookCounts).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  const topBooksHtml = topBooks.map(([title,count])=>`<li><span class="sl-main">${title}</span><span>${count} read${count===1?'':'s'}</span></li>`).join('');
+  const topBooksHtml = topBooks.map(([title,count])=>`<li><span class="sl-main">${escHtml(title)}</span><span>${count} read${count===1?'':'s'}</span></li>`).join('');
   const topBooksSection = topBooks.length===0 ? `<div class="empty">No quizzes yet.</div>` : `<ul class="summary-list">${topBooksHtml}</ul>`;
 
   const recent = [...attempts].sort((a,b)=> (b.date||'').localeCompare(a.date||'')).slice(0,12);
@@ -3524,7 +3529,7 @@ function screenTeacherStudent(){
   const s = (STATE.teacherRows || []).find(r=>r.alias===STATE.teacherManagingAlias && (r.classCode||'default')===STATE.teacherManagingClass);
   if(!s){ STATE.screen='teacher'; return screenTeacher(); }
   const hist = s.history || [];
-  const rowsHtml = hist.map(h=>`<tr><td>${h.title}</td><td>${h.score}%${unitScoreDetail(h)}</td><td>${h.points!=null ? '+'+h.points : '—'}</td><td>${h.date}</td><td class="no-print"><button type="button" class="del-btn">🗑️ Delete</button></td></tr>`).join('');
+  const rowsHtml = hist.map(h=>`<tr><td>${escHtml(h.title)}</td><td>${h.score}%${unitScoreDetail(h)}</td><td>${h.points!=null ? '+'+h.points : '—'}</td><td>${h.date}</td><td class="no-print"><button type="button" class="del-btn">🗑️ Delete</button></td></tr>`).join('');
   const c = el(`<div><button class="backlink" id="back">&larr; Back to roster</button><div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"><div><h2 style="margin-bottom:2px;">${escHtml(s.realName || s.alias)}${s.realName ? ` <span class="muted" style="font-weight:600;font-size:14px;">(${escHtml(s.alias)})</span>` : ''}</h2><p class="muted" style="margin:0;">${classLabel(s.classCode)} · PIN ${s.pin} · ${s.points||0} pts</p></div><button class="btn secondary no-print" id="printBtn" style="width:auto;margin:0;padding:10px 18px;">🖨️ Print</button></div>${hist.length===0 ? `<div class="empty">No quizzes taken yet.</div>` : `<div style="overflow-x:auto;margin-top:14px;"><table class="roster-table"><thead><tr><th>Book</th><th>Score</th><th>Points</th><th>Date</th><th class="no-print"></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`}</div><div class="card no-print"><h3 style="margin-bottom:2px;">Suggested reading range</h3><p class="muted" style="margin:0 0 12px;">Optional. Shows ${s.realName || s.alias} a friendly note on how a book compares — it never blocks them from reading or quizzing on anything. Leave both blank to skip this.</p><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><label style="font-size:13px;color:var(--muted);">Min <input type="number" id="lexileMin" placeholder="e.g. 600" value="${s.lexileMin!=null?s.lexileMin:''}" style="width:100px;display:inline-block;margin-left:4px;"></label><label style="font-size:13px;color:var(--muted);">Max <input type="number" id="lexileMax" placeholder="e.g. 800" value="${s.lexileMax!=null?s.lexileMax:''}" style="width:100px;display:inline-block;margin-left:4px;"></label><span style="font-size:13px;color:var(--muted);">Lexile (L)</span></div><div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;"><button type="button" class="btn secondary" id="saveRangeBtn" style="width:auto;margin:0;padding:10px 18px;">Save range</button><button type="button" class="backlink" id="clearRangeBtn" style="margin:0;">Skip / clear range</button></div><div id="rangeMsg"></div></div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.screen='teacher'; STATE.rangeSaveMsg=''; render(); };
   c.querySelector('#printBtn').onclick = ()=> window.print();
@@ -3681,7 +3686,7 @@ function teacherName(alias, classCode){
   const r = (STATE.teacherRows || []).find(x=>x.alias === alias && (classCode == null || (x.classCode||'default') === (classCode||'default')));
   return (r && r.realName) || alias;
 }
-function escHtml(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escHtml(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 
 // Pulls each answer field's question text (and the reading passage) out of the
 // activity's HTML, so the teacher screen and the marker both know what was asked.
@@ -4085,7 +4090,7 @@ async function teacherLogin(passcode){
   STATE.loading=true; render();
   const resp = await postJSON('/api/teacher/roster', { passcode });
   STATE.loading=false;
-  if(!Array.isArray(resp)){ STATE.teacherError='Wrong passcode.'; render(); return; }
+  if(!Array.isArray(resp)){ STATE.teacherError = resp && resp.error==='locked' ? 'Too many wrong tries. Wait 15 minutes.' : 'Wrong passcode.'; render(); return; }
   STATE.teacherAuthed = true;
   STATE.teacherRows = resp;
   STATE.teacherError = '';
