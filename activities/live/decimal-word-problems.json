@@ -1,0 +1,25 @@
+{
+ "title": "Group challenge: Adding and multiplying decimals in real life",
+ "questions": [
+  {"q": "Leo rode his bike 2.6 km to school, then 1.85 km to the park. How many kilometers did he ride in all?", "type": "text", "a": "4.45",
+   "why": "Line up the decimal points: 2.60 + 1.85 = 4.45 km."},
+  {"q": "Maya buys 3 notebooks. Each one costs $2.45. How much does she spend?", "type": "text", "a": ["7.35", "$7.35"],
+   "why": "3 × 2.45 = 7.35. You can also add: 2.45 + 2.45 + 2.45 = $7.35."},
+  {"q": "One friendship bracelet needs 0.4 meters of string. How many meters of string do you need to make 6 bracelets?", "type": "text", "a": "2.4",
+   "why": "6 × 4 tenths = 24 tenths = 2.4 meters."},
+  {"q": "A pancake recipe uses 0.75 cup of flour for one batch. You make 4 batches for a class breakfast. How many cups of flour do you need?", "type": "text", "a": "3",
+   "why": "4 × 75 hundredths = 300 hundredths = 3.00, so 3 cups. (0.75 is 3 quarters, and 4 × 3 quarters = 12 quarters = 3 wholes.)"},
+  {"q": "Gas costs $3.40 per gallon. Mom fills the car with 10 gallons. How much does she pay?", "type": "text", "a": ["34", "$34", "$34.00"],
+   "why": "Multiplying by 10 moves each digit one place to the left: 3.40 × 10 = 34.0, so $34."},
+  {"q": "Strawberries cost $2.80 per pound. You buy 2.5 pounds. How much do you pay?", "type": "text", "a": ["7", "$7", "$7.00"],
+   "why": "2.80 × 2 = 5.60 and 2.80 × 0.5 = 1.40. Add them: 5.60 + 1.40 = $7.00."},
+  {"q": "A puppy weighed 1.2 kg when it was born. Now it weighs 3.5 times as much. How many kilograms does it weigh now?", "type": "text", "a": "4.2",
+   "why": "12 × 35 = 420. There are 2 decimal places in all (1.2 and 3.5), so 4.20 = 4.2 kg."},
+  {"q": "The class garden bed is 2.5 meters long and 1.2 meters wide. What is its area in square meters?", "type": "text", "a": "3",
+   "why": "Area = length × width = 2.5 × 1.2. 25 × 12 = 300, with 2 decimal places: 3.00 = 3 square meters."},
+  {"q": "4 friends go to the movies. Each ticket costs $8.50. They also share one popcorn for $6.25. How much do they spend in all?", "type": "text", "a": ["40.25", "$40.25"],
+   "why": "Tickets: 4 × 8.50 = 34.00. Then add the popcorn: 34.00 + 6.25 = $40.25."},
+  {"q": "Ana saves $4.75 every week for 6 weeks. Then her grandma gives her $12.50. How much money does Ana have now?", "type": "text", "a": ["41", "$41", "$41.00"],
+   "why": "Savings: 6 × 4.75 = 28.50. Add grandma's gift: 28.50 + 12.50 = $41.00."}
+ ]
+}

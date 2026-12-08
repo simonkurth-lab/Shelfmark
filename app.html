@@ -854,6 +854,7 @@ function buildScreen(){
   else if(STATE.screen==='teacherTrends') body = screenTeacherTrends();
   else if(STATE.screen==='teacherLive') body = screenTeacherLive();
   else if(STATE.screen==='teacherLiveReports') body = screenTeacherLiveReports();
+  else if(STATE.screen==='teacherGroups') body = screenTeacherGroups();
   else if(STATE.screen==='teacherEssays') body = screenTeacherEssays();
   else if(STATE.screen==='teacherConference') body = screenTeacherConference();
   else if(STATE.screen==='teacherLookup') body = screenTeacherLookup();
@@ -1619,13 +1620,13 @@ function liveClass(){ return DAILY_CLASSES[0]; }
 // Persistent watcher: a student can be on ANY screen (daily activity, a quiz, a book) when the
 // teacher starts a group, so a floating Join bar shows everywhere except the live screen itself.
 // It is separate from STATE.liveTimer because render() clears that timer on every screen change.
-function liveWatchBar(show){
+function liveWatchBar(show, groups){
   let bar = document.getElementById('liveJoinBar');
   if(!show){ if(bar) bar.remove(); return; }
   if(bar) return;
   bar = document.createElement('button');
   bar.id = 'liveJoinBar';
-  bar.textContent = '👥 Your teacher started a group question. Tap to join!';
+  bar.textContent = groups ? '🎲 Your teacher made groups! Tap to see your group.' : '👥 Your teacher started a group question. Tap to join!';
   bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;padding:16px;border:0;border-radius:14px;background:#4a9d4a;color:#fff;font:800 17px Nunito,Arial,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.3);';
   bar.onclick = ()=>{ bar.remove(); STATE.screen = 'live'; STATE.liveStu = null; render(); };
   document.body.appendChild(bar);
@@ -1633,7 +1634,7 @@ function liveWatchBar(show){
 async function liveWatchCheck(){
   if(!STATE.student || !DAILY_CLASSES.includes(STATE.classCode) || STATE.teacherAuthed){ liveWatchBar(false); return; }
   if(STATE.screen === 'live'){ liveWatchBar(false); return; }
-  try { const d = await liveFetchStudent(); liveWatchBar(!!(d && d.active) && STATE.screen !== 'live'); } catch(e){}
+  try { const d = await liveFetchStudent(); liveWatchBar(!!(d && d.active) && STATE.screen !== 'live', isGroupsSession(d)); } catch(e){}
 }
 function liveWatchTick(){
   if(STATE.screen === 'live') liveWatchBar(false);
@@ -1668,12 +1669,15 @@ function liveReportsLoad(){ try { return JSON.parse(localStorage.getItem(LIVE_RE
 function liveReportsSave(all){ try { localStorage.setItem(LIVE_REPORT_KEY, JSON.stringify(all)); } catch(e){} }
 function liveStoreReport(){
   const L = STATE.live;
-  if(!L || !L.session || !L.session.id) return;
-  const s = L.session, all = liveReportsLoad(), names = {};
+  if(!L || !L.session || !L.session.id || isGroupsSession(L.session)) return;
+  liveSaveReport(L.session, L.responses);
+}
+function liveSaveReport(s, responses){
+  const all = liveReportsLoad(), names = {};
   (STATE.teacherRows || []).forEach(r=>{ if(r.realName) names[r.alias] = r.realName; });
   all[s.id] = { id:s.id, title:s.title, startedAt:s.startedAt, group:s.group, names,
     questions:s.questions.map(q=>({ q:liveQParts(q.q).text, a:[].concat(q.a)[0] })),
-    reached:s.current, responses:L.responses || {}, savedAt:new Date().toISOString() };
+    reached:s.current, responses:responses || {}, savedAt:new Date().toISOString() };
   liveReportsSave(all);
 }
 async function liveTeacherSave(){
@@ -1690,8 +1694,12 @@ function screenTeacherLive(){
   const repLink = el(`<button class="btn secondary" style="width:auto;margin:10px 0 0;padding:8px 14px;">📈 Past live reports</button>`);
   repLink.onclick = ()=>{ STATE.screen='teacherLiveReports'; render(); };
   c.querySelector('.card').appendChild(repLink);
+  const grpLink = el(`<button class="btn secondary" style="width:auto;margin:10px 0 0 8px;padding:8px 14px;">🎲 Random groups</button>`);
+  grpLink.onclick = ()=>{ STATE.screen='teacherGroups'; render(); };
+  c.querySelector('.card').appendChild(grpLink);
   const body = c.querySelector('#body');
-  const paint = ()=>{ if(STATE.screen !== 'teacherLive') return; body.innerHTML = ''; body.appendChild(L.session ? liveRunView(paint) : liveSetupView(paint)); };
+  const groupsCard = ()=>{ const g = el(`<div class="card"><h3 style="margin-top:0;">🎲 Random groups are running</h3><p class="muted">Manage them on the Random groups screen.</p><button class="btn coral" style="width:auto;padding:10px 18px;">Open Random groups</button></div>`); g.querySelector('button').onclick = ()=>{ STATE.screen='teacherGroups'; render(); }; return g; };
+  const paint = ()=>{ if(STATE.screen !== 'teacherLive') return; body.innerHTML = ''; body.appendChild(isGroupsSession(L.session) ? groupsCard() : L.session ? liveRunView(paint) : liveSetupView(paint)); };
   if(!L.sets) fetch('activities/live/index.json').then(r=>r.ok ? r.json() : []).catch(()=>[]).then(s=>{ L.sets = s; if(!L.setId && s[0]) L.setId = s[0].id; paint(); });
   if(!L.loaded) liveTeacherRefresh().then(()=>{ L.loaded = true; paint(); }).catch(()=>{ L.loaded = true; paint(); });
   paint();
@@ -1867,14 +1875,292 @@ function liveRunView(paint){
   return c;
 }
 
+// ---------- Random small groups (live) ----------
+// The teacher shuffles the students who are here into small groups. The class's main live room
+// holds a "groups" session (id starts with G) with one entry per group listing its aliases, so
+// every student's screen shows their group the moment the teacher presses Generate.
+// Each group then works through a question set in its own room (<class>-g<n>). A group moves on
+// only when everyone in it has answered: the teacher's open Groups screen watches each room and
+// advances it, so that screen must stay open while groups work.
+const GROUP_LOOK = [['🦊','#d9702a'],['🐢','#3f8f3f'],['🦉','#8a5cc2'],['🐬','#2f8fd0'],['🦁','#b8860b'],['🐙','#cc4b4b'],['🐸','#2f8f6e'],['🐼','#555555'],['🦄','#c2569b'],['🐧','#2b6f9e'],['🦖','#6b8e23'],['🐝','#a67c00']];
+const groupLook = i=>GROUP_LOOK[i % GROUP_LOOK.length];
+function isGroupsSession(s){ return !!(s && /^G/.test(String(s.id || ''))); }
+function groupRoom(base, i){ return base + '-g' + (i+1); }
+function groupSessionId(mainId, i){ return mainId + '-' + (i+1); }
+function shuffled(a){ a = a.slice(); for(let i=a.length-1;i>0;i--){ const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]] = [a[j],a[i]]; } return a; }
+// Deals shuffled students round-robin, so group sizes differ by at most one (8 max per group).
+function makeGroups(aliases, size){
+  let k = Math.max(1, Math.round(aliases.length / size), Math.ceil(aliases.length / 8));
+  while(k > 1 && Math.floor(aliases.length / k) < 2) k--; // never leave a student alone
+  const groups = Array.from({length:k}, ()=>[]);
+  shuffled(aliases).forEach((a,i)=>groups[i % k].push(a));
+  return groups.filter(g=>g.length);
+}
+function groupFinished(s){ return !!(s && s.revealed[s.questions.length-1]); }
+
+// ---- Teacher ----
+function grpPost(op, classCode, extra){ return postJSON('/api/teacher/live/' + op, { passcode: STATE.teacherPasscode, classCode, ...(extra || {}) }); }
+function teacherGroupsState(){
+  return STATE.grp = STATE.grp || { sets:null, setId:'decimal-word-problems', size:3, absent:new Set(), main:null, rooms:[], other:false, loaded:false, msg:'', sig:'', busy:false, seq:0 };
+}
+async function groupsRefresh(G){
+  const seq = G.seq;
+  const m = await grpPost('state', liveClass());
+  const main = isGroupsSession(m.session) ? m.session : null;
+  let rooms = [];
+  if(main){
+    rooms = await Promise.all(main.questions.map((_,i)=>grpPost('state', groupRoom(liveClass(), i)).catch(()=>null).then(r=>
+      r && r.session && r.session.id === groupSessionId(main.id, i) ? { session:r.session, responses:r.responses || {} } : null)));
+  }
+  if(seq !== G.seq) return false; // a local change happened while this was in flight
+  G.main = main; G.rooms = rooms; G.other = !!m.session && !main;
+  return true;
+}
+// Moves group i to its next question (or finishes it), revealing the one just answered.
+async function groupAdvance(G, i){
+  const R = G.rooms[i], s = R.session, cur = s.current;
+  s.revealed[cur] = true;
+  if(cur < s.questions.length - 1) s.current = cur + 1;
+  G.seq++;
+  await grpPost('save', groupRoom(liveClass(), i), { session: s });
+  liveSaveReport(s, R.responses);
+}
+async function groupsAutoAdvance(G){
+  for(let i=0;i<G.rooms.length;i++){
+    const R = G.rooms[i];
+    if(!R || groupFinished(R.session)) continue;
+    const cur = R.session.current;
+    if(R.session.group.every(a=>R.responses[a] && R.responses[a][cur])) await groupAdvance(G, i);
+  }
+}
+async function groupsTick(G, paint){
+  if(G.busy) return;
+  G.busy = true;
+  try { if(await groupsRefresh(G)) await groupsAutoAdvance(G); } catch(e){}
+  G.busy = false; G.loaded = true;
+  const sig = JSON.stringify([G.main, G.rooms, G.other]);
+  if(sig !== G.sig){ G.sig = sig; paint(); } // only repaint on change, so open dropdowns stay open
+}
+// Runs a button's action without overlapping a poll, then repaints.
+async function groupsAct(G, paint, fn){
+  while(G.busy) await new Promise(r=>setTimeout(r, 100));
+  G.busy = true;
+  try { await fn(); } catch(e){ G.msg = 'Something went wrong. Try again.'; }
+  G.busy = false; G.sig = ''; paint();
+}
+
+function screenTeacherGroups(){
+  if(!STATE.teacherAuthed) return screenTeacherLogin();
+  const G = teacherGroupsState();
+  const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card"><h2 style="margin-bottom:2px;">🎲 Random groups</h2><p class="muted" style="margin:0;">Shuffle the students who are here into small groups. Each student sees their group on their screen right away. Then start the group activity: a group goes to the next question only when <strong>everyone in it</strong> has answered. Keep this screen open while groups work.</p></div><div id="body"></div></div>`);
+  c.querySelector('#back').onclick = ()=>{ STATE.screen='teacher'; render(); };
+  const body = c.querySelector('#body');
+  const paint = ()=>{ if(STATE.screen !== 'teacherGroups') return; body.innerHTML = ''; body.appendChild(!G.loaded ? el(`<div class="card"><div class="loading">Loading...</div></div>`) : G.main ? groupsRunView(G, paint) : groupsSetupView(G, paint)); };
+  if(!G.sets) fetch('activities/live/index.json').then(r=>r.ok ? r.json() : []).catch(()=>[]).then(s=>{ G.sets = s; if(!s.some(x=>x.id===G.setId) && s[0]) G.setId = s[0].id; G.sig = ''; paint(); });
+  paint();
+  groupsTick(G, paint);
+  STATE.liveTimer = setInterval(()=>groupsTick(G, paint), 2000);
+  return c;
+}
+
+function groupsStudents(){
+  return (STATE.teacherRows || []).filter(s=>(s.classCode||'default') === liveClass()).sort((a,b)=>(a.realName||a.alias).localeCompare(b.realName||b.alias));
+}
+function groupsName(alias){
+  const r = (STATE.teacherRows || []).find(x=>x.alias === alias && (x.classCode||'default') === liveClass());
+  return r && r.realName ? `<strong>${escHtml(r.realName)}</strong> <span class="muted" style="font-size:12px;">(${escHtml(alias)})</span>` : `<strong>${escHtml(alias)}</strong>`;
+}
+function groupsSetSelect(G){
+  const sel = el(`<select>${(G.sets || []).map(s=>`<option value="${escHtml(s.id)}"${s.id===G.setId?' selected':''}>${escHtml(s.title)}</option>`).join('')}</select>`);
+  sel.onchange = e=>{ G.setId = e.target.value; };
+  return sel;
+}
+
+async function groupsGenerate(G){
+  const here = groupsStudents().map(s=>s.alias).filter(a=>!G.absent.has(a));
+  if(here.length < 2){ G.msg = 'Mark at least 2 students as here.'; return; }
+  const groups = makeGroups(here, G.size);
+  // End the old group rooms first, so nobody keeps answering in a group that no longer exists.
+  if(G.main) await Promise.all(G.main.questions.map((_,i)=>grpPost('end', groupRoom(liveClass(), i)).catch(()=>null)));
+  const main = { id:'G' + Date.now().toString(36), title:'Random groups', group:here,
+    questions: groups.map((g,i)=>({ q:'Group ' + (i+1), type:'choice', options:g, a:'' })),
+    current: groups.length - 1, revealed:{}, startedAt:new Date().toISOString() };
+  G.seq++;
+  const r = await grpPost('save', liveClass(), { session: main });
+  if(!r || !r.ok){ G.msg = 'Could not make the groups. Try again.'; return; }
+  G.main = main; G.rooms = groups.map(()=>null); G.msg = '';
+}
+async function groupsStart(G){
+  const set = await fetch('activities/live/' + G.setId + '.json').then(r=>r.json());
+  const main = G.main, now = new Date().toISOString();
+  G.seq++;
+  G.rooms = await Promise.all(main.questions.map(async (g,i)=>{
+    const s = { id:groupSessionId(main.id, i), title:('Group ' + (i+1) + ': ' + set.title).slice(0,120), group:g.options, questions:set.questions, current:0, revealed:{}, startedAt:now };
+    await grpPost('save', groupRoom(liveClass(), i), { session: s });
+    return { session:s, responses:{} };
+  }));
+  G.msg = '';
+}
+async function groupsEnd(G){
+  const main = G.main;
+  G.seq++;
+  await grpPost('end', liveClass());
+  if(main) await Promise.all(main.questions.map((_,i)=>grpPost('end', groupRoom(liveClass(), i)).catch(()=>null)));
+  G.main = null; G.rooms = []; G.msg = '';
+}
+
+function groupsSetupView(G, paint){
+  const students = groupsStudents();
+  const here = students.filter(s=>!G.absent.has(s.alias)).length;
+  const k = here >= 2 ? makeGroups(students.filter(s=>!G.absent.has(s.alias)).map(s=>s.alias), G.size).length : 0;
+  const c = el(`<div class="card"><h3 style="margin-top:0;">Make groups</h3>
+    ${G.other ? '<p class="error-text" style="margin-top:0;">A regular live group session is running. Making groups will replace it.</p>' : ''}
+    <label style="font-weight:700;display:block;margin-bottom:6px;">Group size</label>
+    <div id="sizes" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+    <label style="font-weight:700;display:block;margin:14px 0 6px;">Who is here today? <span class="muted" style="font-weight:600;">Tap a student to mark them absent.</span></label>
+    <div id="who" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+    <p style="margin:12px 0 0;"><strong>${here}</strong> here → <strong>${k}</strong> group${k===1?'':'s'}</p>
+    <p class="error-text" id="msg">${escHtml(G.msg)}</p>
+    <button class="btn coral" id="gen" style="font-size:20px;padding:16px;">🎲 Generate groups</button></div>`);
+  const sizes = c.querySelector('#sizes');
+  [2,3,4,5].forEach(n=>{
+    const b = el(`<button class="btn ${G.size===n?'':'secondary'}" style="width:auto;margin:0;padding:8px 18px;">${n}</button>`);
+    b.onclick = ()=>{ G.size = n; paint(); };
+    sizes.appendChild(b);
+  });
+  const who = c.querySelector('#who');
+  students.forEach(s=>{
+    const away = G.absent.has(s.alias);
+    const b = el(`<button class="btn ${away?'secondary':''}" style="width:auto;margin:0;padding:8px 14px;${away?'text-decoration:line-through;opacity:.55;':''}">${away?'':'✓ '}${escHtml(s.realName || s.alias)}</button>`);
+    b.onclick = ()=>{ away ? G.absent.delete(s.alias) : G.absent.add(s.alias); paint(); };
+    who.appendChild(b);
+  });
+  if(!students.length) who.innerHTML = '<span class="muted">No students found for this class.</span>';
+  c.querySelector('#gen').onclick = e=>{ e.target.disabled = true; groupsAct(G, paint, ()=>groupsGenerate(G)); };
+  return c;
+}
+
+function groupsRunView(G, paint){
+  const main = G.main, started = G.rooms.some(Boolean);
+  const c = el(`<div><div class="card"><div id="ctl" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;"></div><p class="error-text" style="margin:8px 0 0;">${escHtml(G.msg)}</p></div><div id="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-bottom:24px;"></div></div>`);
+  const ctl = c.querySelector('#ctl');
+  const btn = (label, cls, fn)=>{
+    const b = el(`<button class="btn ${cls}" style="width:auto;margin:0;padding:10px 18px;">${label}</button>`);
+    b.onclick = ()=>{ b.disabled = true; groupsAct(G, paint, fn); };
+    ctl.appendChild(b);
+    return b;
+  };
+  if(!started){
+    const wrap = el(`<div style="flex:1 1 320px;"></div>`);
+    wrap.appendChild(groupsSetSelect(G));
+    ctl.appendChild(wrap);
+    btn('▶ Start group activity', 'coral', ()=>groupsStart(G));
+  }
+  btn('🎲 Shuffle again', 'secondary', async ()=>{ if(started && !confirm('Make new groups? The current group activity will stop.')) return; await groupsGenerate(G); });
+  btn('✏️ Change who is here', 'secondary', async ()=>{ if(started && !confirm('Go back to setup? The current group activity will stop.')) return; await groupsEnd(G); });
+  btn('End groups', 'secondary', async ()=>{ if(!confirm('End groups? Students will be sent back.')) return; await groupsEnd(G); });
+  const grid = c.querySelector('#grid');
+  main.questions.forEach((g,i)=>{
+    const [emoji, color] = groupLook(i);
+    const R = G.rooms[i], s = R && R.session;
+    const card = el(`<div class="card" style="margin:0;border-top:8px solid ${color};animation:pop .45s ease-out both;animation-delay:${i*0.08}s;"><div style="display:flex;align-items:center;gap:10px;"><span style="font-size:38px;">${emoji}</span><h2 style="margin:0;color:${color};">Group ${i+1}</h2></div><div class="st" style="margin:6px 0 8px;"></div><div class="mem" style="display:flex;flex-direction:column;gap:6px;"></div></div>`);
+    const mem = card.querySelector('.mem'), st = card.querySelector('.st');
+    const done = groupFinished(s), cur = s ? s.current : 0;
+    if(s){
+      const total = s.questions.length, reached = done ? total : cur;
+      st.innerHTML = `<div style="background:#e6dccb;border-radius:6px;height:10px;"><div style="width:${Math.round(reached/total*100)}%;height:10px;border-radius:6px;background:${color};"></div></div><div class="muted" style="margin-top:4px;font-weight:700;">${done ? '🎉 Finished all ' + total : 'Question ' + (cur+1) + ' of ' + total}</div>`;
+    }
+    g.options.forEach(a=>{
+      let tag = '';
+      if(s){
+        const r = (R.responses[a] || {});
+        if(done){ const right = s.questions.filter((_,qi)=>r[qi] && r[qi].ok).length; tag = `<span class="pill gold" style="margin:0;">${right}/${s.questions.length}</span>`; }
+        else tag = r[cur] ? '<span title="Answered">✅</span>' : '<span title="Still working">⏳</span>';
+      }
+      mem.appendChild(el(`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:17px;"><span>${groupsName(a)}</span>${tag}</div>`));
+    });
+    if(s && !done){
+      const skip = el(`<button class="btn secondary" style="width:auto;margin:10px 0 0;padding:6px 12px;font-size:13px;">⏭ Move on without waiting</button>`);
+      skip.onclick = ()=>{ skip.disabled = true; groupsAct(G, paint, ()=>groupAdvance(G, i)); };
+      card.appendChild(skip);
+    }
+    grid.appendChild(card);
+  });
+  return c;
+}
+
+// ---- Student: group view (inside the Live screen) ----
+function liveGroupView(d, r, S, repaint){
+  const me = STATE.student.alias;
+  const box = el(`<div></div>`);
+  const g = d.questions.findIndex(q=>(q.options || []).includes(me));
+  if(g < 0){ box.appendChild(el(`<div><h2>🎲 Groups</h2><p class="muted">You are not in a group this time. Ask your teacher.</p></div>`)); return box; }
+  const [emoji, color] = groupLook(g);
+  const members = d.questions[g].options;
+  box.appendChild(el(`<div style="border:3px solid ${color};border-radius:16px;padding:14px 16px;animation:pop .5s ease-out;"><div style="display:flex;align-items:center;gap:12px;"><div style="font-size:48px;">${emoji}</div><div><div class="muted" style="font-weight:800;">You're in</div><h2 style="margin:0;color:${color};font-size:30px;">Group ${g+1}</h2></div></div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">${members.map(a=>`<span class="pill" style="font-size:15px;${a===me?'background:' + color + ';color:#fff;':''}">${escHtml(a)}${a===me?' (you)':''}</span>`).join('')}</div></div>`));
+  const started = r && r.active && r.id === groupSessionId(d.id, g);
+  if(!started){
+    box.appendChild(el(`<p style="margin:16px 0 0;font-size:18px;font-weight:700;">Look at the board to find your group and sit together.</p>`));
+    box.appendChild(el(`<p class="muted" style="margin:6px 0 0;">Your teacher will start the group activity soon…</p>`));
+    return box;
+  }
+  const cur = r.current, total = r.total, q = r.questions[cur];
+  const right = r.questions.filter(x=>x.mine && x.mine.ok).length;
+  const result = (p, label)=>feedbackBox(!!(p.mine && p.mine.ok), label + (p.mine ? (p.mine.ok ? '✅ Correct!' : '❌ Not quite.') : '⏱ You did not answer.') + `<br><strong>Answer:</strong> ${escHtml(p.answer)}` + (p.why ? `<br><strong>How to do it:</strong> ${escHtml(p.why)}` : ''));
+  if(q.revealed && cur === total - 1){
+    box.appendChild(result(q, '<strong>Last question:</strong> '));
+    box.appendChild(el(`<div style="text-align:center;margin-top:16px;"><div style="font-size:54px;">🎉</div><h2 style="margin:4px 0;">Your group finished!</h2><p style="font-size:18px;margin:0;">You got <strong>${right} of ${total}</strong> right.</p></div>`));
+    return box;
+  }
+  box.appendChild(el(`<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px;"><h3 style="margin:0;">${escHtml(r.title)}</h3><span class="pill gold">Question ${cur+1} of ${total}</span></div>`));
+  if(cur > 0 && r.questions[cur-1].revealed) box.appendChild(result(r.questions[cur-1], '<strong>Last question:</strong> '));
+  box.appendChild(el(`<p style="font-size:20px;font-weight:700;margin:14px 0 8px;">${escHtml(liveQParts(q.q).text)}</p>`));
+  if(liveQParts(q.q).img) box.appendChild(el(`<div>${liveQParts(q.q).img}</div>`));
+  const key = r.id + ':' + cur;
+  const mine = q.mine ? q.mine.a : undefined;
+  const value = S.draft[key] !== undefined ? S.draft[key] : (mine || '');
+  let field;
+  if(q.type === 'choice' && q.options){
+    field = el(`<div style="display:grid;gap:8px;"></div>`);
+    q.options.forEach(o=>{
+      const b = el(`<button class="btn ${value===o?'':'secondary'}" style="margin:0;text-align:left;">${escHtml(o)}</button>`);
+      b.onclick = ()=>{ S.draft[key] = o; repaint(); };
+      field.appendChild(b);
+    });
+  } else {
+    field = el(`<input type="text" inputmode="decimal" placeholder="Type your answer" autocomplete="off">`);
+    field.value = value;
+    field.oninput = ()=>{ S.draft[key] = field.value; };
+  }
+  box.appendChild(field);
+  const status = el(`<p style="margin:10px 0 0;font-weight:700;"></p>`);
+  const send = el(`<button class="btn coral" style="margin-top:10px;">${mine !== undefined ? 'Change my answer' : 'Send my answer'}</button>`);
+  const waitMsg = '✅ Answer sent! Waiting for everyone in your group to answer. Help a group mate who is stuck! (You can still change your answer.)';
+  send.onclick = async ()=>{
+    const text = String(S.draft[key] !== undefined ? S.draft[key] : value).trim();
+    if(!text){ status.textContent = 'Type or choose an answer first.'; return; }
+    send.disabled = true;
+    const res = await postJSON('/api/live/answer', { classCode: groupRoom(STATE.classCode, g), alias: me, sessionId: r.id, qIndex: cur, answer: text }).catch(()=>({error:'net'}));
+    send.disabled = false;
+    status.textContent = res.ok ? waitMsg : res.error === 'closed' ? 'Your group already moved on.' : 'Could not send. Try again.';
+    if(res.ok){ S.sig = ''; send.textContent = 'Change my answer'; }
+  };
+  if(field.tagName === 'INPUT') field.addEventListener('keydown', e=>{ if(e.key === 'Enter'){ e.preventDefault(); send.click(); } });
+  box.appendChild(send);
+  if(mine !== undefined) status.textContent = waitMsg;
+  box.appendChild(status);
+  return box;
+}
+
 // ---- Student ----
 function screenLive(){
   const c = el(`<div><button class="backlink" id="back">&larr; Back</button><div class="card" id="box"><div class="loading">Loading...</div></div></div>`);
   c.querySelector('#back').onclick = ()=>{ STATE.screen='home'; render(); };
   const box = c.querySelector('#box');
   const S = STATE.liveStu = STATE.liveStu || { sig:'', draft:{} };
-  const paint = d=>{
+  const paint = (d, r)=>{
     box.innerHTML = '';
+    if(d && d.active && isGroupsSession(d)){ box.appendChild(liveGroupView(d, r, S, ()=>paint(d, r))); return; }
     if(!d || !d.active){ box.innerHTML = '<h2>👥 Group time</h2><p class="muted">Waiting for your teacher to send a question…</p>'; return; }
     const cur = d.current, q = d.questions[cur];
     box.appendChild(el(`<div><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;"><h2 style="margin:0;">👥 ${escHtml(d.title)}</h2><span class="pill gold">Question ${cur+1}</span></div></div>`));
@@ -1923,12 +2209,17 @@ function screenLive(){
     if(past.length) box.appendChild(el(`<div style="margin-top:16px;"><div class="muted">Earlier:</div>${past.map(x=>`<div style="padding:4px 0;">${x.p.mine ? (x.p.mine.ok ? '✅' : '❌') : '⏱'} Q${x.i+1}: ${escHtml(x.p.answer)}</div>`).join('')}</div>`));
   };
   const poll = async ()=>{
-    let d = null;
+    let d = null, r = null;
     try { d = await liveFetchStudent(); } catch(e){ return; }
+    // Random groups: the main room lists the groups; the group's own room holds its questions.
+    if(d && d.active && isGroupsSession(d)){
+      const g = d.questions.findIndex(q=>(q.options || []).includes(STATE.student.alias));
+      if(g >= 0){ try { r = await api('/api/live?class=' + encodeURIComponent(groupRoom(STATE.classCode, g)) + '&alias=' + encodeURIComponent(STATE.student.alias)); } catch(e){} }
+    }
     if(STATE.screen !== 'live') return;
-    const sig = JSON.stringify(d);
+    const sig = JSON.stringify([d, r]);
     if(sig === S.sig) return; // nothing changed; don't disturb what they're typing
-    S.sig = sig; paint(d);
+    S.sig = sig; paint(d, r);
   };
   poll();
   STATE.liveTimer = setInterval(poll, LIVE_POLL_MS);
@@ -3212,6 +3503,9 @@ function screenTeacher(){
   const liveRepBtn = el(`<button class="btn secondary" style="width:auto;margin:0;padding:10px 18px;">📈 Live reports</button>`);
   liveRepBtn.onclick = ()=>{ STATE.screen='teacherLiveReports'; render(); };
   liveBtn.after(liveRepBtn);
+  const groupsBtn = el(`<button class="btn secondary" style="width:auto;margin:0;padding:10px 18px;">🎲 Random groups</button>`);
+  groupsBtn.onclick = ()=>{ STATE.screen='teacherGroups'; render(); };
+  liveBtn.after(groupsBtn);
   const essayBtn = el(`<button class="btn secondary" style="width:auto;margin:0;padding:10px 18px;">✍️ Essays</button>`);
   essayBtn.onclick = ()=>{ STATE.screen='teacherEssays'; render(); };
   liveRepBtn.after(essayBtn);
